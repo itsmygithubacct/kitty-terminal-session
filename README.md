@@ -1,108 +1,148 @@
 # kitty-terminal-session
 
-`kitty-terminal-session` is the single-object lifecycle aggregate for games
-that use [`kitty-framebuffer`](https://github.com/itsmygithubacct/kitty-framebuffer)
-and [`kitty-input`](https://github.com/itsmygithubacct/kitty-input). Its static
-library includes both dependencies and provides one start, suspend, emergency,
-and stop boundary plus thin presentation and input forwarding calls.
+`kitty-terminal-session` is a C11 library that gives a terminal game or app one
+session object owning the whole terminal lifecycle: Kitty-graphics presentation
+through kitty-framebuffer and ordered input through kitty-input, started,
+suspended and stopped together.
 
-Version 0.4 requires `kitty-framebuffer` 0.5 or newer and `kitty-input` 0.2.1
-or newer. Dependent objects must be rebuilt because the framebuffer 0.5 public
-statistics layout changed.
+It is not installed on its own. Kilix games and apps pin it as a Git submodule
+(most of them through
+[kilix-game-sdk](https://github.com/itsmygithubacct/kilix-game-sdk#readme)) and
+link its static archive into their binaries; those games and apps install on
+demand from the Kilix content catalog.
 
-## Build, test, and install
+## What it does
 
-Clone with submodules, then use the maintained entry points:
+- Starts the framebuffer first, then keyboard, mouse, focus and paste modes, and
+  shuts them down in exactly the reverse order.
+- Suspends for job control while keeping high-water buffers for the next start,
+  and restores the terminal from fatal-signal handlers.
+- Borrows the input and output descriptors without closing them, and restores
+  every saved mode on failure, suspend and stop.
+- Forwards full, damage and scroll presents, including the region form that
+  leaves toolbars and sidebars in place.
+- Reads input into one ordered event queue; mouse, focus and paste are opt-in so
+  existing games keep their wire behaviour.
+- Builds one static archive containing itself, kitty-framebuffer, kitty-input and
+  the bundled kitty-keyboard decoder; consumers add `-lz -pthread`.
+
+It contains no rendering, sound, game bindings or game-loop policy.
+
+## Quick start
 
 ```sh
 git clone --recurse-submodules \
   https://github.com/itsmygithubacct/kitty-terminal-session.git
 cd kitty-terminal-session
-make test
-make sanitize
-make benchmark
-make DESTDIR="$staging" PREFIX=/usr install
+make            # build/libkitty-terminal-session.a
+make test       # session tests on a PTY
 ```
 
-`BUILD_DIR`, `KITTY_FRAMEBUFFER_DIR`, `KITTY_INPUT_DIR`, and
-`KITTY_KEYBOARD_DIR` are overridable. Sanitizers use a separate nested build
-directory and do not replace the normal artifacts. Installation provides the
-aggregate static archive and every public dependency header it exposes; link
-consumers with `-lz -pthread`.
-
-## Lifecycle and descriptor ownership
-
-Initialize options and a session once, customize the options, then reuse that
-session through any number of start/stop cycles:
-
 ```c
+#include "kitty_terminal_session.h"
+
 kittyts_options options;
 kittyts_session session;
-
 kittyts_options_init(&options);
 kittyts_session_init(&session);
 if (kittyts_start(&session, input_fd, output_fd, &options) != 0) {
     /* inspect errno */
 }
-/* render and read events */
+/* each frame: kittyts_read_input(), kittyts_next_event(), kittyts_present() */
 kittyts_stop(&session);
 ```
 
-Descriptors are borrowed, never closed, and may be distinct. By default the
-framebuffer owns raw mode on the input descriptor and nonblocking mode on the
-output descriptor; the input layer owns nonblocking mode on a distinct input
-descriptor. When both arguments are the same descriptor, duplicate `fcntl`
-bookkeeping is skipped. All saved state is restored on failure, suspension,
-and stop. Callers that disable both nested ownership options must provide the
-equivalent terminal state themselves.
+Version 0.4 requires kitty-framebuffer 0.5 or newer and kitty-input 0.2.1 or
+newer; the pinned submodules satisfy both.
 
-Start enters the framebuffer first and then enables keyboard, mouse, focus,
-and paste modes. Shutdown reverses that exact order. `kittyts_suspend()` joins
-the presenter and restores the terminal while retaining high-water heap
-buffers; a later start reuses them. A final stop releases them. Lifecycle calls
-belong on one owning thread and are idempotent, but concurrent ordinary
-start/suspend/stop calls are not supported.
+## Usage
 
-Fatal-signal handlers may call `kittyts_emergency_restore()`. It performs only
-the signal-safe, best-effort terminal restoration and fences presentation; an
-ordinary `kittyts_stop()` is still required when execution continues so the
-presenter, memory, signal disposition, and saved descriptor bookkeeping are
-reclaimed.
+| Area | Calls |
+|---|---|
+| Lifecycle | `kittyts_options_init`, `kittyts_session_init`, `kittyts_start`, `kittyts_suspend`, `kittyts_stop`, `kittyts_emergency_restore` |
+| Geometry | `kittyts_width`, `kittyts_height`, `kittyts_check_resize`, `kittyts_notify_resize`, `kittyts_cell_width`, `kittyts_cell_height`, `kittyts_origin_x`, `kittyts_origin_y` |
+| Presentation | `kittyts_present`, `kittyts_present_damage`, `kittyts_present_scroll`, `kittyts_present_scroll_region` |
+| Health | `kittyts_failed`, `kittyts_get_stats`, `kittyts_active_transport`, `kittyts_reap_orphans` |
+| Input | `kittyts_read_input`, `kittyts_next_event`, `kittyts_next_key_event`, `kittyts_get_input_stats` |
+| Held keys | `kittyts_key_down`, `kittyts_held_count`, `kittyts_release_all_keys`, `kittyts_has_release_events` |
 
-## Presentation and input
+| Make target | What it does |
+|---|---|
+| `make` | the aggregate static archive |
+| `make test` | the session test suite |
+| `make sanitize` | the tests under sanitizers, in a separate nested build directory |
+| `make benchmark` | the session benchmark |
+| `make DESTDIR=... PREFIX=/usr install` | installs the archive and every public header it exposes |
 
-`kittyts_present()` queues a full RGBA frame. `kittyts_present_damage()` edits
-small changed rectangles in the displayed frame and automatically falls back
-to a full presentation when patching would be unsafe or more expensive.
-`kittyts_present_scroll()` shifts retained pixels in the terminal and sends
-only exposed strips plus caller-supplied chrome damage. Kilix Kitty composes
-the overlap on its GPU when available and uses its CPU upload path otherwise;
-standard terminals automatically receive a full frame.
-`kittyts_present_scroll_region()` is the preferred document/editor form: it
-shifts only a clipped content viewport, leaving toolbars and sidebars in place
-without retransmitting them. Framebuffer placements stay below terminal
-foreground UI so Kilix's software mouse cursor remains visible.
-`kittyts_failed()`, `kittyts_get_stats()`, and
-`kittyts_active_transport()` expose presenter health and transport evidence;
-resize notification and shared-memory orphan reaping are available through
-the corresponding `kittyts_` calls.
+`BUILD_DIR`, `KITTY_FRAMEBUFFER_DIR`, `KITTY_INPUT_DIR` and `KITTY_KEYBOARD_DIR`
+can be overridden.
 
-Mouse, focus, and bracketed-paste modes default off to preserve existing game
-wire behavior. Opt in on `kittyts_options`, call `kittyts_read_input()`, and
-consume the ordered queue with `kittyts_next_event()`. The compatibility helper
-`kittyts_next_key_event()` skips and permanently discards non-key events, so do
-not mix the two queue APIs. Held-key state is available only after the terminal
-confirms release-event capability. `kittyts_get_input_stats()` exposes input
-decode health the same way `kittyts_get_stats()` exposes presenter health, and
-`kittyts_held_count()` with `kittyts_release_all_keys()` manage held-key state
-directly - a focus-out event only reports the change and never releases held
-keys by itself.
+## How it works
 
-## Scope
+```
+                        kittyts_session
+          ┌─────────────────────┴─────────────────────┐
+   kitty-framebuffer                              kitty-input
+   raw mode, alternate screen,                    Kitty keyboard flags, mouse,
+   presenter thread, image ids                    focus, paste, ordered events
+          └───────────── one start / suspend / stop boundary ─┘
+```
 
-This repository does not contain rendering, sound, semantic game bindings, or
-game-loop policy. Those remain in their dedicated libraries or in the game
-that gives them meaning.
+A session wraps one kitty-framebuffer session and one kitty-input terminal. By
+default the framebuffer owns raw mode on the input descriptor and non-blocking
+mode on the output descriptor, and the input layer owns non-blocking mode on a
+separate input descriptor; when both are the same descriptor the duplicate
+bookkeeping is skipped. Lifecycle calls belong to one owning thread and are
+idempotent. `kittyts_next_key_event()` is a compatibility helper that discards
+non-key events, so a program uses either it or `kittyts_next_event()`, not both.
+
+Depth: [docs/api.md](docs/api.md).
+
+## Documentation
+
+- [docs/api.md](docs/api.md): lifecycle and descriptor ownership, presentation
+  and input forwarding, and scope.
+- [docs/building.md](docs/building.md): build, test, sanitizer, benchmark and
+  install, and the overridable directories.
+- [CHANGELOG.md](CHANGELOG.md): release history.
+
+## Related repositories
+
+Dependencies, pinned as submodules under `third_party/`:
+
+- [kitty-framebuffer](https://github.com/itsmygithubacct/kitty-framebuffer#readme):
+  presentation.
+- [kitty-input](https://github.com/itsmygithubacct/kitty-input#readme): input,
+  with its bundled kitty-keyboard decoder.
+
+Projects that pin this session:
+
+- [kilix-game-sdk](https://github.com/itsmygithubacct/kilix-game-sdk#readme), at
+  `kilix-game-kit/third_party/kitty-terminal-session`, and through it the games
+  in [kilix-games](https://github.com/itsmygithubacct/kilix-games#readme),
+  [pleb-tower](https://github.com/itsmygithubacct/pleb-tower#readme),
+  [super-kilix](https://github.com/itsmygithubacct/super-kilix#readme),
+  [pleb-plant-grower](https://github.com/itsmygithubacct/pleb-plant-grower#readme)
+  and [kilix-land](https://github.com/itsmygithubacct/kilix-land#readme).
+- At `third_party/kitty-terminal-session`:
+  [kilix-techno](https://github.com/itsmygithubacct/kilix-techno#readme),
+  [kilix-pdf](https://github.com/itsmygithubacct/kilix-pdf#readme),
+  [kilix-playalong](https://github.com/itsmygithubacct/kilix-playalong#readme),
+  [kilix-rtsp](https://github.com/itsmygithubacct/kilix-rtsp#readme),
+  [kilix-sound-detect](https://github.com/itsmygithubacct/kilix-sound-detect#readme)
+  and [kilix-mask](https://github.com/itsmygithubacct/kilix-mask#readme).
+
+## Part of Plebian-OS
+
+kitty-terminal-session is one of the repositories behind
+[Plebian-OS](https://github.com/itsmygithubacct/plebian-os#readme), a Debian
+install whose desktop is [Kilix](https://github.com/itsmygithubacct/kilix#readme)
+running the [Kilix 95](https://github.com/itsmygithubacct/kilix-95#readme)
+desktop through [Pleb](https://github.com/itsmygithubacct/pleb#readme).
+It reaches a user compiled into the Kilix games and apps that pin it, which
+install on demand from the Kilix content catalog. The map of every repository
+and how it ships is on the
+[components page](https://github.com/itsmygithubacct/plebian-os/blob/main/docs/components.md).
 
 ## License
 
