@@ -8,8 +8,9 @@ suspended and stopped together.
 It is not installed on its own. Kilix games and apps pin it as a Git submodule
 (most of them through
 [kilix-game-sdk](https://github.com/itsmygithubacct/kilix-game-sdk#readme)) and
-link its static archive into their binaries; those games and apps install on
-demand from the Kilix content catalog.
+link its static archive into their binaries. Most of those install on demand,
+from the Kilix content catalog or the first time a Kilix command needs them; the
+PDF Viewer (kilix-pdf) is installed at first boot.
 
 ## What it does
 
@@ -139,9 +140,9 @@ kitty-terminal-session is one of the repositories behind
 install whose desktop is [Kilix](https://github.com/itsmygithubacct/kilix#readme)
 running the [Kilix 95](https://github.com/itsmygithubacct/kilix-95#readme)
 desktop through [Pleb](https://github.com/itsmygithubacct/pleb#readme).
-It reaches a user compiled into the Kilix games and apps that pin it, which
-install on demand from the Kilix content catalog. The map of every repository
-and how it ships is on the
+It reaches a user compiled into the Kilix games and apps that pin it: most
+install on demand, and the PDF Viewer is installed at first boot. The map of
+every repository and how it ships is on the
 [components page](https://github.com/itsmygithubacct/plebian-os/blob/main/docs/components.md).
 
 ## License
