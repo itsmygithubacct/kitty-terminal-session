@@ -157,6 +157,7 @@ void kittyts_stop(kittyts_session *session)
      * aggregate's cleanup claim only prevents duplicate ordinary teardown;
      * it must not suppress a signal-time dependency restore mid-stop. */
     if (__sync_lock_test_and_set(&session->cleanup_claimed, 1)) return;
+    if (session->framebuffer_active) kittyfb_quiesce(&session->framebuffer);
     if (session->keyboard_active) {
         (void)kittyin_terminal_stop(&session->input);
         session->keyboard_active = false;
@@ -177,6 +178,7 @@ void kittyts_suspend(kittyts_session *session)
         (!session->framebuffer_active && !session->keyboard_active)) {
         return;
     }
+    if (session->framebuffer_active) kittyfb_quiesce(&session->framebuffer);
     if (session->keyboard_active) {
         (void)kittyin_terminal_stop(&session->input);
         session->keyboard_active = false;

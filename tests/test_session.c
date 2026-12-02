@@ -337,6 +337,7 @@ static bool test_lifecycle_and_ordered_input(void)
     CHECK(same_termios(&pty.termios, &current));
 
     used = read_available(pty.master, controls, sizeof controls);
+    CHECK(!contains_string(controls, used, "\x1b[?2026l\x1b\\"));
     disable_at = find_bytes(controls, used, "\x1b[?2004l", 8u);
     keyboard_pop_at = find_bytes(controls, used, "\x1b[<u", 4u);
     framebuffer_stop_at = find_bytes(controls, used, "\x1b[?1049l", 8u);
@@ -344,6 +345,67 @@ static bool test_lifecycle_and_ordered_input(void)
           framebuffer_stop_at != SIZE_MAX);
     CHECK(disable_at < keyboard_pop_at &&
           keyboard_pop_at < framebuffer_stop_at);
+    CHECK(close_test_pty(&pty));
+    return true;
+}
+
+typedef struct teardown_capture {
+    int fd;
+    size_t used;
+    char data[512 * 1024];
+} teardown_capture;
+
+static void *capture_teardown(void *arg)
+{
+    teardown_capture *wire = arg;
+    struct timespec delay = {0, 100000000};
+    nanosleep(&delay, NULL);
+    while (wire->used < sizeof wire->data) {
+        struct pollfd fd = {wire->fd, POLLIN, 0};
+        if (poll(&fd, 1, 300) <= 0) break;
+        ssize_t n = read(fd.fd, wire->data + wire->used, sizeof wire->data - wire->used);
+        if (n <= 0) break;
+        wire->used += (size_t)n;
+    }
+    return NULL;
+}
+
+static bool test_stop_with_frame_in_flight(void)
+{
+    test_pty pty;
+    kittyts_session session;
+    kittyts_options options;
+    static uint8_t pixels[256 * 256 * 4];
+    static teardown_capture wire;
+    pthread_t reader;
+    uint32_t rng = 1;
+
+    for (size_t i = 0; i < sizeof pixels; ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        pixels[i] = (uint8_t)(rng >> 24);
+    }
+    CHECK(open_test_pty(&pty));
+    kittyts_session_init(&session);
+    init_options(&options);
+    options.framebuffer.zlib_level = 0;
+    CHECK(kittyts_start(&session, pty.slave, pty.slave, &options) == 0);
+    drain_descriptor(pty.master);
+    CHECK(kittyts_present(&session, pixels, 256, 256));
+    struct pollfd fd = {pty.master, POLLIN, 0};
+    CHECK(poll(&fd, 1, 2000) == 1);
+    wire.fd = pty.master;
+    CHECK(pthread_create(&reader, NULL, capture_teardown, &wire) == 0);
+    kittyts_stop(&session);
+    CHECK(pthread_join(reader, NULL) == 0);
+    size_t pop = find_bytes(wire.data, wire.used, "\033[<u", 4);
+    CHECK(pop != SIZE_MAX);
+    bool in_apc = false;
+    for (size_t i = 0; i + 1 < pop; ++i) {
+        if (wire.data[i] == '\033' && wire.data[i + 1] == '_') in_apc = true;
+        if (wire.data[i] == '\033' && wire.data[i + 1] == '\\') in_apc = false;
+    }
+    CHECK(!in_apc);
+    CHECK(!contains_string(wire.data + pop, wire.used - pop, "\033_Gm="));
     CHECK(close_test_pty(&pty));
     return true;
 }
@@ -637,6 +699,7 @@ int main(void)
     } tests[] = {
         {"defaults and inactive API", test_defaults_and_inactive_api},
         {"lifecycle and ordered input", test_lifecycle_and_ordered_input},
+        {"stop with frame in flight", test_stop_with_frame_in_flight},
         {"separate descriptor nonblocking",
          test_separate_descriptors_are_nonblocking},
         {"start failure rollback", test_start_failure_rollback},
