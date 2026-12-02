@@ -439,6 +439,67 @@ static bool test_separate_descriptors_are_nonblocking(void)
     return true;
 }
 
+static bool test_emergency_restores_separate_input_flags(void)
+{
+    test_pty input;
+    test_pty output;
+    kittyts_session session;
+    kittyts_options options;
+    int observer;
+
+    CHECK(open_test_pty(&input));
+    CHECK(open_test_pty(&output));
+    observer = dup(input.slave);
+    CHECK(observer >= 0);
+    kittyts_session_init(&session);
+    init_options(&options);
+    CHECK(kittyts_start(&session, input.slave, output.slave, &options) == 0);
+    CHECK((fcntl(observer, F_GETFL) & O_NONBLOCK) != 0);
+    kittyts_emergency_restore(&session);
+    CHECK(fcntl(observer, F_GETFL) == input.slave_flags);
+    CHECK(fcntl(output.slave, F_GETFL) == output.slave_flags);
+    kittyts_stop(&session);
+    CHECK(fcntl(observer, F_GETFL) == input.slave_flags);
+    CHECK(close(observer) == 0);
+    CHECK(close_test_pty(&output));
+    CHECK(close_test_pty(&input));
+    return true;
+}
+
+static bool test_failed_start_disarms_emergency_output(void)
+{
+    test_pty pty;
+    kittyts_session session;
+    kittyts_options options;
+    int pipe_fds[2] = {-1, -1};
+    int borrowed;
+    char byte;
+
+    CHECK(open_test_pty(&pty));
+    kittyts_session_init(&session);
+    init_options(&options);
+    options.framebuffer.probe_graphics = true;
+    options.framebuffer.probe_timeout_ms = 50;
+    CHECK(kittyts_start(&session, pty.slave, pty.slave, &options) == -1);
+    CHECK(!session.framebuffer_active && !session.keyboard_active);
+    drain_descriptor(pty.master);
+
+    /* The caller releases the descriptor and its number is reused. */
+    borrowed = pty.slave;
+    CHECK(pipe(pipe_fds) == 0);
+    CHECK(dup2(pipe_fds[1], borrowed) == borrowed);
+    CHECK(close(pipe_fds[1]) == 0);
+    pipe_fds[1] = borrowed;
+    pty.slave = -1;
+    CHECK(fcntl(pipe_fds[0], F_SETFL, O_NONBLOCK) == 0);
+    kittyts_emergency_restore(&session);
+    CHECK(read(pipe_fds[0], &byte, 1u) == -1 && errno == EAGAIN);
+    CHECK(close(pipe_fds[0]) == 0);
+    CHECK(close(pipe_fds[1]) == 0);
+    CHECK(close_test_pty(&pty));
+    return true;
+}
+
 static bool test_start_failure_rollback(void)
 {
     test_pty pty;
@@ -702,6 +763,10 @@ int main(void)
         {"stop with frame in flight", test_stop_with_frame_in_flight},
         {"separate descriptor nonblocking",
          test_separate_descriptors_are_nonblocking},
+        {"emergency restores separate input flags",
+         test_emergency_restores_separate_input_flags},
+        {"failed start disarms emergency output",
+         test_failed_start_disarms_emergency_output},
         {"start failure rollback", test_start_failure_rollback},
         {"suspend, failed resume, and reuse",
          test_suspend_failed_resume_and_reuse},
