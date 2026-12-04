@@ -24,7 +24,8 @@ LDLIBS += -lz -pthread
 LIB := $(BUILD_DIR)/lib$(PROJECT).a
 OBJECTS := $(BUILD_DIR)/kitty_terminal_session.o \
 	$(BUILD_DIR)/kitty_framebuffer.o $(BUILD_DIR)/kitty_input.o \
-	$(BUILD_DIR)/kitty_input_posix.o $(BUILD_DIR)/kitty_keyboard.o \
+	$(BUILD_DIR)/kitty_input_posix.o $(BUILD_DIR)/kitty_input_pad.o \
+	$(BUILD_DIR)/kitty_keyboard.o \
 	$(BUILD_DIR)/kitty_keyboard_posix.o
 DEPS := $(OBJECTS:.o=.d)
 TEST_BIN := $(BUILD_DIR)/test-session
@@ -53,6 +54,10 @@ $(BUILD_DIR)/kitty_input_posix.o: $(KITTY_INPUT_DIR)/src/kitty_input_posix.c \
 	$(KITTY_INPUT_DIR)/include/kitty_input.h \
 	$(KITTY_INPUT_DIR)/include/kitty_input_posix.h \
 	$(KITTY_KEYBOARD_DIR)/include/kitty_keyboard_posix.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/kitty_input_pad.o: $(KITTY_INPUT_DIR)/src/kitty_input_pad.c \
+	$(KITTY_INPUT_DIR)/include/kitty_input.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/kitty_keyboard.o: $(KITTY_KEYBOARD_DIR)/src/kitty_keyboard.c \
