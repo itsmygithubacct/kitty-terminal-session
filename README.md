@@ -28,7 +28,9 @@ options, initialize a `kittyts_session`, and start it. Fatal-signal handlers
 may call `kittyts_emergency_restore()`; ordinary cleanup calls
 `kittyts_stop()`. Before job-control suspension, `kittyts_suspend()` unwinds
 terminal modes while retaining framebuffer high-water storage; a subsequent
-`kittyts_start()` reuses it, and the final stop releases it.
+`kittyts_start()` reuses it, and the final stop releases it. Both calls
+quiesce the framebuffer before they write the keyboard and mouse restores,
+so those sequences cannot land inside a frame that is still being sent.
 
 Mouse, focus, and bracketed-paste modes default off so existing games retain
 their exact wire behavior. Opt into them on `kittyts_options`, then consume

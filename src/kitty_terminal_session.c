@@ -91,6 +91,11 @@ void kittyts_stop(kittyts_session *session)
      * cleanup.  cleanup_claimed retains idempotence for ordinary callers. */
     (void)claim_shutdown(session);
     if (__sync_lock_test_and_set(&session->cleanup_claimed, 1)) return;
+    /* The presenter writes frames from its own thread.  Join it and close
+     * any frame it left open before the input layer writes its restores:
+     * written inside a graphics payload they would be discarded, leaving
+     * the terminal in keyboard and mouse modes after exit. */
+    if (session->framebuffer_active) kittyfb_quiesce(&session->framebuffer);
     if (session->keyboard_active) {
         (void)kittyin_terminal_stop(&session->input);
         session->keyboard_active = false;
@@ -112,6 +117,8 @@ void kittyts_suspend(kittyts_session *session)
         return;
     }
     (void)claim_shutdown(session);
+    /* As in kittyts_stop: no frame may be open under the input restore. */
+    if (session->framebuffer_active) kittyfb_quiesce(&session->framebuffer);
     if (session->keyboard_active) {
         (void)kittyin_terminal_stop(&session->input);
         session->keyboard_active = false;
