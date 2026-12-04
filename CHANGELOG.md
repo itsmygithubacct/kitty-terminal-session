@@ -6,6 +6,8 @@
   keyboard pop and mouse resets are never written inside a frame that the
   presenter thread is still sending. Pins the kitty-framebuffer with
   `kittyfb_quiesce()`.
+- Pin kitty-input that maps raw joystick numbers onto named controls by
+  device name, and compile that unit into the session archive.
 
 ## 0.4.0
 
