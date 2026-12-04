@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Stop and suspend quiesce the framebuffer before the input restore, so the
+  keyboard pop and mouse resets are never written inside a frame that the
+  presenter thread is still sending. Pins the kitty-framebuffer with
+  `kittyfb_quiesce()`.
+
 ## 0.3.0
 
 - Keep distinct input descriptors nonblocking while avoiding duplicate flag
