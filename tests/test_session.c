@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <pty.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -348,6 +349,111 @@ static bool test_lifecycle_and_ordered_input(void)
     return true;
 }
 
+/*
+ * The input restore must not land inside a frame.
+ *
+ * The presenter writes frames from its own thread.  When stop wrote the
+ * keyboard pop and mouse-mode resets while a frame's payload was still
+ * going out, the terminal took them as graphics data and the program
+ * exited with keyboard and mouse modes still set.
+ */
+typedef struct slow_capture {
+    int master;
+    int stop;
+    unsigned char *buffer;
+    size_t capacity;
+    size_t used;
+} slow_capture;
+
+static void *slow_capture_reader(void *opaque)
+{
+    slow_capture *capture = opaque;
+    const struct timespec pause = {0, 1000000};
+
+    for (;;) {
+        unsigned char chunk[512];
+        const ssize_t count = read(capture->master, chunk, sizeof chunk);
+
+        if (count > 0) {
+            const size_t room = capture->capacity - capture->used;
+            const size_t keep = (size_t)count < room ? (size_t)count : room;
+
+            memcpy(capture->buffer + capture->used, chunk, keep);
+            capture->used += keep;
+        } else if (__atomic_load_n(&capture->stop, __ATOMIC_ACQUIRE) != 0) {
+            return NULL;
+        }
+        (void)nanosleep(&pause, NULL);
+    }
+}
+
+static bool inside_apc(const unsigned char *bytes, size_t end)
+{
+    bool open = false;
+    size_t index;
+
+    for (index = 0u; index + 1u < end; ++index) {
+        if (bytes[index] != 0x1bu) continue;
+        if (bytes[index + 1u] == '_') open = true;
+        else if (bytes[index + 1u] == '\\') open = false;
+    }
+    return open;
+}
+
+static bool test_stop_does_not_restore_inside_a_frame(void)
+{
+    enum { FRAME_W = 640, FRAME_H = 360, ROUNDS = 12 };
+    static uint8_t frame[(size_t)FRAME_W * FRAME_H * 4u];
+    static unsigned char captured[64u * 1024u * 1024u];
+    const struct timespec pause = {0, 2000000};
+    const struct timespec settle = {0, 50000000};
+    test_pty pty;
+    kittyts_session session;
+    kittyts_options options;
+    slow_capture capture;
+    pthread_t reader;
+    uint32_t seed = 2463534242u;
+    size_t keyboard_pop_at;
+    size_t mouse_off_at;
+    size_t index;
+    int round;
+
+    for (index = 0u; index < sizeof frame; ++index) {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        frame[index] = (uint8_t)seed;
+    }
+    CHECK(open_test_pty(&pty));
+    kittyts_session_init(&session);
+    init_options(&options);
+    options.framebuffer.max_width = FRAME_W;
+    options.framebuffer.max_height = FRAME_H;
+    options.mouse_tracking = KITTYIN_MOUSE_TRACKING_MOTION;
+    CHECK(kittyts_start(&session, pty.slave, pty.slave, &options) == 0);
+    capture = (slow_capture){pty.master, 0, captured, sizeof captured, 0u};
+    CHECK(pthread_create(&reader, NULL, slow_capture_reader, &capture) == 0);
+    for (round = 0; round < ROUNDS; ++round) {
+        CHECK(kittyts_present(&session, frame, kittyts_width(&session),
+                              kittyts_height(&session)));
+        (void)nanosleep(&pause, NULL);
+    }
+    kittyts_stop(&session);
+    (void)nanosleep(&settle, NULL);
+    __atomic_store_n(&capture.stop, 1, __ATOMIC_RELEASE);
+    CHECK(pthread_join(reader, NULL) == 0);
+
+    CHECK(capture.used < capture.capacity);
+    CHECK(find_bytes(captured, capture.used, "\x1b_G", 3u) != SIZE_MAX);
+    keyboard_pop_at = find_bytes(captured, capture.used, "\x1b[<u", 4u);
+    mouse_off_at = find_bytes(captured, capture.used, "\x1b[?1003l", 8u);
+    CHECK(keyboard_pop_at != SIZE_MAX && mouse_off_at != SIZE_MAX);
+    CHECK(!inside_apc(captured, keyboard_pop_at));
+    CHECK(!inside_apc(captured, mouse_off_at));
+    CHECK(close_test_pty(&pty));
+    return true;
+}
+
 static bool test_separate_descriptors_are_nonblocking(void)
 {
     test_pty input;
@@ -637,6 +743,8 @@ int main(void)
     } tests[] = {
         {"defaults and inactive API", test_defaults_and_inactive_api},
         {"lifecycle and ordered input", test_lifecycle_and_ordered_input},
+        {"stop does not restore inside a frame",
+         test_stop_does_not_restore_inside_a_frame},
         {"separate descriptor nonblocking",
          test_separate_descriptors_are_nonblocking},
         {"start failure rollback", test_start_failure_rollback},
