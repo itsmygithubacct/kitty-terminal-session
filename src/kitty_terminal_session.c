@@ -150,8 +150,15 @@ void kittyts_emergency_restore(kittyts_session *session)
      * restoration, including while wrapper booleans lag during startup. */
     if (claim_shutdown(session) && session->input.active &&
         session->output_fd >= 0) {
-        (void)write(session->output_fd, string_terminator,
-                    sizeof string_terminator - 1u);
+        /* Finish a short or interrupted write before restoring input.
+         * A closed or nonblocking terminal must not hold up cleanup. */
+        size_t sent = 0;
+        while (sent < sizeof string_terminator - 1u) {
+            ssize_t count = write(session->output_fd, string_terminator + sent,
+                                  sizeof string_terminator - 1u - sent);
+            if (count > 0) sent += (size_t)count;
+            else if (count >= 0 || errno != EINTR) break;
+        }
     }
     kittyin_terminal_emergency_restore(&session->input);
     kittyfb_emergency_restore(&session->framebuffer);
