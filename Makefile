@@ -59,7 +59,9 @@ test: $(BUILD_DIR)/test-session
 
 sanitize: CFLAGS = -O1 -g -Wall -Wextra -Wpedantic -Werror -std=c11 \
 	-fsanitize=address,undefined -fno-omit-frame-pointer
-sanitize: clean test
+sanitize:
+	$(MAKE) clean
+	$(MAKE) CFLAGS="$(CFLAGS)" test
 
 clean:
 	rm -rf $(BUILD_DIR)
