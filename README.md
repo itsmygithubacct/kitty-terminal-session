@@ -86,6 +86,11 @@ consume the ordered queue with `kittyts_next_event()`. The compatibility helper
 not mix the two queue APIs. Held-key state is available only after the terminal
 confirms release-event capability.
 
+In raw mode, Ctrl+C reaches the application as a key. Pass a key event
+to `kittyts_is_interrupt()` to recognize both the legacy ETX byte and
+Ctrl+C reported through the logical, shifted or base-layout key. It ignores
+key releases. The application decides when and how to exit.
+
 ## Scope
 
 This repository does not contain rendering, sound, semantic game bindings, or

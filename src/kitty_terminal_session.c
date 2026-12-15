@@ -282,6 +282,17 @@ bool kittyts_next_key_event(kittyts_session *session, kittykb_event *event)
     return false;
 }
 
+bool kittyts_is_interrupt(const kittykb_event *event)
+{
+    if (event == NULL || event->action == KITTYKB_ACTION_RELEASE)
+        return false;
+    if (event->key == 3u)
+        return true;
+    return (event->modifiers & KITTYKB_MOD_CTRL) != 0u &&
+           (kittykb_event_matches_key(event, 'c') ||
+            kittykb_event_matches_key(event, 'C'));
+}
+
 bool kittyts_key_down(const kittyts_session *session, uint32_t key)
 {
     return session != NULL && session->keyboard_active &&

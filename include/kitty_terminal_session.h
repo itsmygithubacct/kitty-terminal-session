@@ -110,6 +110,9 @@ int kittyts_read_input(kittyts_session *session);
 bool kittyts_next_event(kittyts_session *session, kittyin_event *event);
 /* Compatibility helper: discards queued non-key events; do not mix APIs. */
 bool kittyts_next_key_event(kittyts_session *session, kittykb_event *event);
+/* Ctrl+C on press or repeat, including alternate layouts and raw ETX.
+ * A release or a null event never interrupts. */
+bool kittyts_is_interrupt(const kittykb_event *event);
 bool kittyts_key_down(const kittyts_session *session, uint32_t key);
 bool kittyts_has_release_events(const kittyts_session *session);
 

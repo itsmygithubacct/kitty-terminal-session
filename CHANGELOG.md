@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `kittyts_is_interrupt()` for raw ETX and Ctrl+C across keyboard layouts.
+
 - Stop and suspend quiesce the framebuffer before the input restore, so the
   keyboard pop and mouse resets are never written inside a frame that the
   presenter thread is still sending. Pins the kitty-framebuffer with
