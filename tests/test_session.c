@@ -735,6 +735,38 @@ static bool test_framebuffer_forwarding(void)
     return true;
 }
 
+static bool test_interrupt_keys(void)
+{
+    kittykb_event key = {.action = KITTYKB_ACTION_PRESS, .key = 'c'};
+
+    CHECK(!kittyts_is_interrupt(NULL));
+    CHECK(!kittyts_is_interrupt(&key));
+    key.modifiers = KITTYKB_MOD_CTRL;
+    CHECK(kittyts_is_interrupt(&key));
+    key.key = 'C';
+    CHECK(kittyts_is_interrupt(&key));
+    key.key = 'x';
+    CHECK(!kittyts_is_interrupt(&key));
+    key.key = 0x0441u;
+    CHECK(!kittyts_is_interrupt(&key));
+    key.shifted_key = 'C';
+    CHECK(kittyts_is_interrupt(&key));
+    key.shifted_key = 0u;
+    key.base_layout_key = 'c';
+    key.action = KITTYKB_ACTION_REPEAT;
+    CHECK(kittyts_is_interrupt(&key));
+    key.action = KITTYKB_ACTION_RELEASE;
+    CHECK(!kittyts_is_interrupt(&key));
+    key.modifiers = 0u;
+    key.action = KITTYKB_ACTION_PRESS;
+    CHECK(!kittyts_is_interrupt(&key));
+    key = (kittykb_event){.key = 3u, .action = KITTYKB_ACTION_PRESS};
+    CHECK(kittyts_is_interrupt(&key));
+    key.action = KITTYKB_ACTION_RELEASE;
+    CHECK(!kittyts_is_interrupt(&key));
+    return true;
+}
+
 int main(void)
 {
     static const struct test_case {
@@ -742,6 +774,7 @@ int main(void)
         bool (*run)(void);
     } tests[] = {
         {"defaults and inactive API", test_defaults_and_inactive_api},
+        {"raw and extended interrupt keys", test_interrupt_keys},
         {"lifecycle and ordered input", test_lifecycle_and_ordered_input},
         {"stop does not restore inside a frame",
          test_stop_does_not_restore_inside_a_frame},

@@ -99,6 +99,11 @@ non-key events, so a program uses either it or `kittyts_next_event()`, not both.
 
 Depth: [docs/api.md](docs/api.md).
 
+In raw mode, Ctrl+C reaches the application as a key. Pass a key event
+to `kittyts_is_interrupt()` to recognize both the legacy ETX byte and
+Ctrl+C reported through the logical, shifted or base-layout key. It ignores
+key releases. The application decides when and how to exit.
+
 ## Documentation
 
 - [docs/api.md](docs/api.md): lifecycle and descriptor ownership, presentation
